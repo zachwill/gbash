@@ -1108,80 +1108,83 @@ func xanRunStats(ctx context.Context, inv *Invocation, args []string) error {
 }
 
 func xanRunSearch(ctx context.Context, inv *Invocation, args []string) error {
-	pattern := ""
-	selectCols := []string{}
-	invert := false
-	ignoreCase := false
-	fileArg := ""
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch arg {
-		case "-s", "--select":
-			if i+1 < len(args) {
-				selectCols = strings.Split(args[i+1], ",")
-				i++
-				continue
-			}
-		case "-v", "--invert":
-			invert = true
-			continue
-		case "-i", "--ignore-case":
-			ignoreCase = true
-			continue
-		case "-r", "--regex":
-			continue
-		}
-		if strings.HasPrefix(arg, "-") {
-			continue
-		}
-		if pattern == "" {
-			pattern = arg
-		} else if fileArg == "" {
-			fileArg = arg
-		}
+	spec := CommandSpec{
+		Name: "xan search",
+		Options: []OptionSpec{
+			{Name: "exact", Short: 'e', Long: "exact"},
+			{Name: "regex", Short: 'r', Long: "regex"},
+			{Name: "select", Short: 's', Long: "select", Arity: OptionRequiredValue},
+			{Name: "invert", Short: 'v', Long: "invert-match", Aliases: []string{"invert"}},
+			{Name: "ignore-case", Short: 'i', Long: "ignore-case"},
+		},
+		Args:  []ArgSpec{{Name: "pattern", Required: true}, {Name: "file"}},
+		Parse: ParseConfig{GroupShortOptions: true, ShortOptionValueAttached: true, LongOptionValueEquals: true},
 	}
-	if pattern == "" {
-		return exitf(inv, 1, "xan search: no pattern specified")
-	}
-	prefix := ""
-	if ignoreCase {
-		prefix = "(?i)"
-	}
-	re, err := regexp.Compile(prefix + pattern)
-	if err != nil {
-		return exitf(inv, 1, "xan search: invalid regex pattern '%s'", pattern)
-	}
-	table, err := xanReadTable(ctx, inv, fileArg)
+	opts, _, err := ParseCommandSpec(&Invocation{Args: args, Stderr: inv.Stderr}, &spec)
 	if err != nil {
 		return err
 	}
-	searchHeaders := selectCols
-	if len(searchHeaders) == 0 {
-		searchHeaders = append([]string(nil), table.Headers...)
+	if opts.Has("exact") && opts.Has("regex") {
+		return exitf(inv, 1, "xan search: must select only one of -e/--exact or -r/--regex")
 	}
-	searchIdxs := make([]int, 0, len(searchHeaders))
-	for _, header := range searchHeaders {
-		if idx := slices.Index(table.Headers, strings.TrimSpace(header)); idx >= 0 {
-			searchIdxs = append(searchIdxs, idx)
+	matchCell, err := xanSearchMatcher(opts)
+	if err != nil {
+		return exitf(inv, 1, "xan search: invalid regex pattern '%s'", opts.Arg("pattern"))
+	}
+	table, err := xanReadTable(ctx, inv, opts.Arg("file"))
+	if err != nil {
+		return err
+	}
+	var columns []int
+	if selection := opts.Value("select"); selection != "" {
+		columns, err = xanParseColumnSpec(selection, table.Headers)
+		if err != nil {
+			return exitf(inv, 1, "xan search: %v", err)
+		}
+	} else {
+		for idx := range table.Headers {
+			columns = append(columns, idx)
 		}
 	}
-	rows := make([][]string, 0)
+	invert := opts.Has("invert")
+	var rows [][]string
 	for _, row := range table.Rows {
-		matches := false
-		for _, idx := range searchIdxs {
-			if idx < len(row) && re.MatchString(row[idx]) {
-				matches = true
-				break
-			}
-		}
-		if invert {
-			matches = !matches
-		}
-		if matches {
-			rows = append(rows, xanCloneRow(row))
+		matches := slices.ContainsFunc(columns, func(idx int) bool {
+			return matchCell(row[idx])
+		})
+		if matches != invert {
+			rows = append(rows, row)
 		}
 	}
 	return xanWriteCSV(inv.Stdout, table.Headers, rows)
+}
+
+func xanSearchMatcher(opts *ParsedCommand) (func(string) bool, error) {
+	pattern := opts.Arg("pattern")
+	ignoreCase := opts.Has("ignore-case")
+	if opts.Has("regex") {
+		if ignoreCase {
+			pattern = "(?i)" + pattern
+		}
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			return nil, err
+		}
+		return re.MatchString, nil
+	}
+	exact := opts.Has("exact")
+	if ignoreCase {
+		pattern = strings.ToLower(pattern)
+	}
+	return func(cell string) bool {
+		if ignoreCase {
+			cell = strings.ToLower(cell)
+		}
+		if exact {
+			return cell == pattern
+		}
+		return strings.Contains(cell, pattern)
+	}, nil
 }
 
 func xanRunFlatmap(ctx context.Context, inv *Invocation, args []string) error {

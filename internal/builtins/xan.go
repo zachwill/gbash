@@ -282,13 +282,15 @@ var xanImplementedSubcommands = map[string]xanSubcommand{
 		Run: xanRunSample,
 	},
 	"search": {
-		Summary:     "Filter rows by regex",
+		Summary:     "Filter rows by pattern match",
 		Usage:       "xan search [OPTIONS] PATTERN [FILE]",
-		Description: "Filter rows by regular expression match.",
+		Description: "Keep rows where any selected cell contains PATTERN as a literal substring by default.",
 		Options: []string{
-			"-s, --select COLS  search only these columns",
-			"-v, --invert       invert match",
-			"-i, --ignore-case  ignore case",
+			"-e, --exact         match whole cells exactly",
+			"-r, --regex         treat PATTERN as a regular expression",
+			"-s, --select COLS   search only these columns",
+			"-v, --invert-match  keep rows that do not match",
+			"-i, --ignore-case   ignore case",
 		},
 		Run: xanRunSearch,
 	},
@@ -443,7 +445,7 @@ COMMANDS:
 
   Row operations:
     filter     Filter rows by expression
-    search     Filter rows by regex match
+    search     Filter rows by pattern match
     sort       Sort rows
     dedup      Remove duplicates
     top        Get top N by column
@@ -508,7 +510,7 @@ func (c *Xan) Name() string {
 
 func (c *Xan) Run(ctx context.Context, inv *Invocation) error {
 	args := append([]string(nil), inv.Args...)
-	if len(args) == 0 || xanHasHelpFlag(args) {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		return xanWriteHelp(inv.Stdout, "")
 	}
 
@@ -871,7 +873,10 @@ func xanResolveAlias(name string) string {
 
 func xanHasHelpFlag(args []string) bool {
 	for _, arg := range args {
-		if arg == "--help" || arg == "-h" {
+		switch arg {
+		case "--":
+			return false
+		case "--help", "-h":
 			return true
 		}
 	}

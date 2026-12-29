@@ -627,8 +627,64 @@ func TestXanFilterSortSearch(t *testing.T) {
 		{
 			name:     "invalid regex",
 			files:    map[string]string{"/data.csv": "name\nalice\n"},
-			script:   "xan search '[' /data.csv",
+			script:   "xan search -r '[' /data.csv",
 			wantErr:  "xan search: invalid regex pattern '['\n",
+			wantCode: 1,
+		},
+		{
+			name:     "search literal substring by default",
+			files:    map[string]string{"/data.csv": "name\na.b\naxb\n[x]\n"},
+			script:   "xan search a.b /data.csv; xan search '[' /data.csv",
+			wantOut:  "name\na.b\nname\n[x]\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search exact whole cells",
+			files:    map[string]string{"/data.csv": "name,city\nFoo,Paris\nfoobar,\nbar,Foo\n"},
+			script:   "xan search --exact foo /data.csv; xan search -ie foo /data.csv",
+			wantOut:  "name,city\nname,city\nFoo,Paris\nbar,Foo\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search ignore case substring",
+			files:    map[string]string{"/data.csv": "name\nÉcole\nécole\nbar\n"},
+			script:   "xan search -i école /data.csv",
+			wantOut:  "name\nÉcole\nécole\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search empty pattern",
+			files:    map[string]string{"/data.csv": "name,city\nFoo,Paris\nfoobar,\n"},
+			script:   "xan search '' /data.csv; xan search -e '' /data.csv; xan search -v -e '' /data.csv",
+			wantOut:  "name,city\nFoo,Paris\nfoobar,\nname,city\nfoobar,\nname,city\nFoo,Paris\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search invert match selected exact",
+			files:    map[string]string{"/data.csv": "name,city\nFoo,Paris\nbar,Foo\n"},
+			script:   "xan search --invert-match -s name -e Foo /data.csv; xan search -s 1 Foo /data.csv",
+			wantOut:  "name,city\nbar,Foo\nname,city\nbar,Foo\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search dash pattern after double dash",
+			files:    map[string]string{"/data.csv": "n\n-1\n2\n"},
+			script:   "xan search -- -1 /data.csv",
+			wantOut:  "n\n-1\n",
+			wantCode: 0,
+		},
+		{
+			name:     "search exact conflicts with regex",
+			files:    map[string]string{"/data.csv": "name\nalice\n"},
+			script:   "xan search -e -r alice /data.csv",
+			wantErr:  "xan search: must select only one of -e/--exact or -r/--regex\n",
+			wantCode: 1,
+		},
+		{
+			name:     "search unknown selected column",
+			files:    map[string]string{"/data.csv": "name\nalice\n"},
+			script:   "xan search -v --select=name,typo alice /data.csv",
+			wantErr:  "xan search: column 'typo' not found\n",
 			wantCode: 1,
 		},
 	}
@@ -645,6 +701,15 @@ func TestXanFilterSortSearch(t *testing.T) {
 				requireStderr(t, result, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestXanSearchHelpDescribesMatchModes(t *testing.T) {
+	t.Parallel()
+	result := runXan(t, nil, "", "xan search --help")
+	requireExitCode(t, result, 0)
+	if !strings.Contains(result.Stdout, "-e, --exact") || !strings.Contains(result.Stdout, "-r, --regex") {
+		t.Fatalf("xan search --help missing match modes:\n%s", result.Stdout)
 	}
 }
 
