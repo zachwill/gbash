@@ -709,7 +709,7 @@ func xanSelectColumns(table *xanTable, indices []int) *xanTable {
 	return &xanTable{Headers: headers, Rows: rows}
 }
 
-func xanParseColumnSpec(spec string, headers []string) []int {
+func xanParseColumnSpec(spec string, headers []string) ([]int, error) {
 	var result []int
 	excludes := make(map[int]struct{})
 
@@ -725,8 +725,16 @@ func xanParseColumnSpec(spec string, headers []string) []int {
 		if trimmed == "" {
 			continue
 		}
-		if strings.HasPrefix(trimmed, "!") {
-			for _, idx := range xanParseColumnSpec(trimmed[1:], headers) {
+		if excluded, ok := strings.CutPrefix(trimmed, "!"); ok {
+			excluded = strings.TrimSpace(excluded)
+			if excluded == "" || strings.HasPrefix(excluded, "!") {
+				return nil, fmt.Errorf("invalid column exclusion '%s'", trimmed)
+			}
+			indices, err := xanParseColumnSpec(excluded, headers)
+			if err != nil {
+				return nil, err
+			}
+			for _, idx := range indices {
 				excludes[idx] = struct{}{}
 			}
 			continue
@@ -739,10 +747,15 @@ func xanParseColumnSpec(spec string, headers []string) []int {
 		}
 		if strings.Contains(trimmed, "*") {
 			matcher := xanGlobMatcher(trimmed)
+			matched := false
 			for idx, header := range headers {
 				if matcher.MatchString(header) {
+					matched = true
 					addUnique(idx)
 				}
+			}
+			if !matched {
+				return nil, fmt.Errorf("no columns match '%s'", trimmed)
 			}
 			continue
 		}
@@ -755,50 +768,66 @@ func xanParseColumnSpec(spec string, headers []string) []int {
 			if endCol != "" {
 				endIdx = slices.Index(headers, endCol)
 			}
-			if startIdx >= 0 && endIdx >= 0 {
-				step := 1
-				if startIdx > endIdx {
-					step = -1
-				}
-				for idx := startIdx; ; idx += step {
-					addUnique(idx)
-					if idx == endIdx {
-						break
-					}
+			if startIdx < 0 {
+				return nil, xanUnknownColumn(startCol)
+			}
+			if endIdx < 0 {
+				return nil, xanUnknownColumn(endCol)
+			}
+			step := 1
+			if startIdx > endIdx {
+				step = -1
+			}
+			for idx := startIdx; ; idx += step {
+				addUnique(idx)
+				if idx == endIdx {
+					break
 				}
 			}
 			continue
 		}
 		if start, end, ok := xanParseNumericRange(trimmed); ok {
-			for idx := start; idx <= end && idx < len(headers); idx++ {
-				if idx >= 0 {
-					result = append(result, idx)
-				}
+			if start > end || end >= len(headers) {
+				return nil, fmt.Errorf("invalid column range '%s' for %d columns", trimmed, len(headers))
 			}
-			continue
-		}
-		if idx, err := strconv.Atoi(trimmed); err == nil {
-			if idx >= 0 && idx < len(headers) {
+			for idx := start; idx <= end; idx++ {
 				result = append(result, idx)
 			}
 			continue
 		}
-		if idx := slices.Index(headers, trimmed); idx >= 0 {
-			result = append(result, idx)
+		idx, err := strconv.Atoi(trimmed)
+		if err != nil {
+			idx = slices.Index(headers, trimmed)
+			if idx < 0 {
+				return nil, xanUnknownColumn(trimmed)
+			}
+		} else if idx < 0 || idx >= len(headers) {
+			return nil, fmt.Errorf("column index %d is out of bounds for %d columns", idx, len(headers))
 		}
+		result = append(result, idx)
 	}
 
 	if len(excludes) == 0 {
-		return result
+		return result, nil
 	}
 
+	// An exclusion alone (e.g. !title) selects all other columns.
+	if len(result) == 0 {
+		for idx := range headers {
+			result = append(result, idx)
+		}
+	}
 	filtered := make([]int, 0, len(result))
 	for _, idx := range result {
 		if _, ok := excludes[idx]; !ok {
 			filtered = append(filtered, idx)
 		}
 	}
-	return filtered
+	return filtered, nil
+}
+
+func xanUnknownColumn(name string) error {
+	return fmt.Errorf("column '%s' not found", name)
 }
 
 func xanParseColumnRange(value string) (startCol, endCol string, ok bool) {

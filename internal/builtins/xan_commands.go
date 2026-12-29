@@ -270,7 +270,12 @@ func xanRunSelect(ctx context.Context, inv *Invocation, args []string) error {
 	if err != nil {
 		return err
 	}
-	return xanWriteCSV(inv.Stdout, xanSelectColumns(table, xanParseColumnSpec(colSpec, table.Headers)).Headers, xanSelectColumns(table, xanParseColumnSpec(colSpec, table.Headers)).Rows)
+	indices, err := xanParseColumnSpec(colSpec, table.Headers)
+	if err != nil {
+		return exitf(inv, 1, "xan select: %v", err)
+	}
+	selected := xanSelectColumns(table, indices)
+	return xanWriteCSV(inv.Stdout, selected.Headers, selected.Rows)
 }
 
 func xanRunDrop(ctx context.Context, inv *Invocation, args []string) error {
@@ -282,8 +287,12 @@ func xanRunDrop(ctx context.Context, inv *Invocation, args []string) error {
 	if err != nil {
 		return err
 	}
+	indices, err := xanParseColumnSpec(colSpec, table.Headers)
+	if err != nil {
+		return exitf(inv, 1, "xan drop: %v", err)
+	}
 	drop := make(map[int]struct{})
-	for _, idx := range xanParseColumnSpec(colSpec, table.Headers) {
+	for _, idx := range indices {
 		drop[idx] = struct{}{}
 	}
 	keep := make([]int, 0, len(table.Headers))

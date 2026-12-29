@@ -366,6 +366,12 @@ func TestXanColumnOperations(t *testing.T) {
 			wantOut: "a,b\n1,2\n",
 		},
 		{
+			name:    "glob matches already selected columns",
+			files:   files,
+			script:  "xan select '*,a*' /small.csv",
+			wantOut: "a,b\n1,2\n",
+		},
+		{
 			name:    "select all plus duplicate",
 			files:   files,
 			script:  "xan select '*,a' /small.csv",
@@ -400,6 +406,12 @@ func TestXanColumnOperations(t *testing.T) {
 			files:   files,
 			script:  "xan select 'a:b,d:e' /range.csv",
 			wantOut: "a,b,d,e\n1,2,4,5\n",
+		},
+		{
+			name:    "exclude from all columns",
+			files:   files,
+			script:  "xan select '!b' /abcd.csv",
+			wantOut: "a,c,d\n1,3,4\n",
 		},
 		{
 			name:    "negation single",
@@ -445,6 +457,34 @@ func TestXanColumnOperations(t *testing.T) {
 			result := runXan(t, tc.files, tc.cwd, tc.script)
 			requireExitCode(t, result, 0)
 			requireStdout(t, result, tc.wantOut)
+		})
+	}
+}
+
+func TestXanInvalidColumnSelection(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{"/roles.csv": "id,title\n1,Coach\n2,Analyst\n"}
+	for _, tc := range []struct {
+		command string
+		wantErr string
+	}{
+		{"select title,typo", "xan select: column 'typo' not found"},
+		{"select missing", "xan select: column 'missing' not found"},
+		{"select '*,!typo'", "xan select: column 'typo' not found"},
+		{"select title:typo", "xan select: column 'typo' not found"},
+		{"select typo:", "xan select: column 'typo' not found"},
+		{"select title,2", "xan select: column index 2 is out of bounds for 2 columns"},
+		{"select 0-2", "xan select: invalid column range '0-2' for 2 columns"},
+		{"select 1-0", "xan select: invalid column range '1-0' for 2 columns"},
+		{"select 'id,ty*'", "xan select: no columns match 'ty*'"},
+		{"drop title,typo", "xan drop: column 'typo' not found"},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			t.Parallel()
+			result := runXan(t, files, "", "xan "+tc.command+" /roles.csv")
+			requireExitCode(t, result, 1)
+			requireStdout(t, result, "")
+			requireStderr(t, result, tc.wantErr+"\n")
 		})
 	}
 }
