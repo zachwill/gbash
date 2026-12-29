@@ -190,6 +190,63 @@ func TestRGMatchesRipgrep(t *testing.T) {
 			},
 		},
 		{
+			name:       "max-count-per-file",
+			sortStdout: true,
+			setup: func(t *testing.T, workDir string) {
+				writeHostFile(t, workDir, "a.txt", "hit one\nhit two\n")
+				writeHostFile(t, workDir, "b.txt", "miss\nhit three\nhit four\n")
+			},
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"-nm=1", "hit", "a.txt", "b.txt"}
+				return args, args
+			},
+		},
+		{
+			name:  "max-count-selected-lines",
+			stdin: "hit hit\nhit\nhit\n",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"-o", "-m", "0", "--max-count=2", "hit"}
+				return args, args
+			},
+		},
+		{
+			name:  "max-count-context",
+			stdin: "before\nhit one\nhit two\nafter\n",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"-no", "-C1", "--max-count", "1", "hit"}
+				return args, args
+			},
+		},
+		{
+			name:  "max-count-counts-trailing-matches",
+			stdin: "hit hit\nhit\nhit\n",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"-cm1", "-A1", "hit"}
+				return args, args
+			},
+		},
+		{
+			name: "max-count-zero-skips-search",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"-m0", "hit", "missing.txt"}
+				return args, args
+			},
+		},
+		{
+			name: "max-count-invalid",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"--max-count=-1", "-m1", "hit"}
+				return args, args
+			},
+		},
+		{
+			name: "max-count-missing-value",
+			buildArgs: func(string) ([]string, []string) {
+				args := []string{"hit", "-m"}
+				return args, args
+			},
+		},
+		{
 			name:       "files-mode",
 			sortStdout: true,
 			setup: func(t *testing.T, workDir string) {

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	stdfs "io/fs"
+	"math"
 	"path"
+	"strconv"
 	"strings"
 )
 
@@ -75,6 +77,7 @@ func (c *RG) Spec() CommandSpec {
 			{Name: "only-matching", Short: 'o', Long: "only-matching", Help: "show only matching parts"},
 			{Name: "quiet", Short: 'q', Long: "quiet", Aliases: []string{"silent"}, HelpAliases: []string{"silent"}, Help: "suppress normal output"},
 			{Name: "count", Short: 'c', Long: "count", Help: "show match counts"},
+			{Name: "max-count", Short: 'm', Long: "max-count", Arity: OptionRequiredValue, ValueName: "NUM", Help: "stop after NUM matching lines per file"},
 			{Name: "files-with-matches", Short: 'l', Long: "files-with-matches", Help: "show only matching file names"},
 			{Name: "files-without-match", Long: "files-without-match", Help: "show only file names without matches"},
 			{Name: "after-context", Short: 'A', Long: "after-context", Arity: OptionRequiredValue, ValueName: "NUM", Help: "show NUM lines after each match"},
@@ -123,6 +126,12 @@ func (c *RG) NormalizeParseError(inv *Invocation, err error) error {
 
 	if inv != nil && inv.Stderr != nil {
 		message := strings.TrimSpace(err.Error())
+		switch {
+		case strings.HasPrefix(message, "rg: option requires an argument -- 'm'"):
+			message = "rg: missing value for flag -m: missing argument for option '-m'"
+		case strings.HasPrefix(message, "rg: option '--max-count' requires an argument"):
+			message = "rg: missing value for flag --max-count: missing argument for option '--max-count'"
+		}
 		if message != "" {
 			_, _ = io.WriteString(inv.Stderr, message+"\n")
 		}
@@ -134,6 +143,14 @@ func (c *RG) RunParsed(ctx context.Context, inv *Invocation, matches *ParsedComm
 	opts, paths, err := parseRGMatches(inv, matches)
 	if err != nil {
 		return err
+	}
+
+	if !opts.filesMode && opts.grep.maxCountSet && opts.grep.maxCount == 0 {
+		// ripgrep still reads pattern files, but skips compilation and the search.
+		if _, err := loadGrepPatterns(ctx, inv, &opts.grep); err != nil {
+			return err
+		}
+		return &ExitError{Code: 1}
 	}
 
 	if err := rgLoadManualIgnoreFiles(ctx, inv, &opts); err != nil {
@@ -257,6 +274,13 @@ func parseRGMatches(inv *Invocation, matches *ParsedCommand) (rgOptions, []strin
 			opts.grep.quiet = true
 		case "count":
 			opts.grep.count = true
+		case "max-count":
+			number, err := parseRGMaxCount(inv, occurrence)
+			if err != nil {
+				return rgOptions{}, nil, err
+			}
+			opts.grep.maxCount = number
+			opts.grep.maxCountSet = true
 		case "files-with-matches":
 			opts.grep.listFiles = true
 		case "files-without-match":
@@ -326,6 +350,27 @@ func parseRGMatches(inv *Invocation, matches *ParsedCommand) (rgOptions, []strin
 	}
 
 	return opts, args, nil
+}
+
+func parseRGMaxCount(inv *Invocation, occurrence ParsedOptionOccurrence) (int, error) {
+	flag, _, _ := strings.Cut(occurrence.Raw, "=")
+	value := occurrence.Value
+	if flag == "-m" {
+		value = strings.TrimPrefix(value, "=")
+	}
+	n, err := strconv.ParseUint(strings.TrimPrefix(value, "+"), 10, 64)
+	if err != nil {
+		reason := "invalid digit found in string"
+		switch {
+		case value == "":
+			reason = "cannot parse integer from empty string"
+		case errors.Is(err, strconv.ErrRange):
+			reason = "number too large to fit in target type"
+		}
+		return 0, exitf(inv, 2, "rg: error parsing flag %s: value is not a valid number: %s", flag, reason)
+	}
+	// ripgrep accepts uint64, but a Go slice cannot contain more than MaxInt lines.
+	return int(min(n, math.MaxInt)), nil
 }
 
 func rgLoadManualIgnoreFiles(ctx context.Context, inv *Invocation, opts *rgOptions) error {

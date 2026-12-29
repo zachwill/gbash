@@ -549,6 +549,13 @@ func (m grepMatcher) FindAllStringIndex(line string, count int) [][]int {
 func grepSearchContent(matcher grepMatcher, data []byte, name string, showName bool, opts *grepOptions) grepSearchResult {
 	lines := textLines(data)
 
+	// Unlike grep, rg -m still reports matches in trailing context, but
+	// those extra matches don't extend the context window.
+	matchAfterLimit := 0
+	if opts.commandName == "rg" && opts.maxCountSet {
+		matchAfterLimit = opts.afterContext
+	}
+
 	if opts.count {
 		if matcher.re == nil && !opts.invert {
 			return grepSearchResult{}
@@ -559,7 +566,10 @@ func grepSearchContent(matcher grepMatcher, data []byte, name string, showName b
 		countMatches := opts.onlyMatching && !opts.invert
 		for _, line := range lines {
 			if opts.maxCountSet && selectedLines >= opts.maxCount {
-				break
+				if matchAfterLimit == 0 {
+					break
+				}
+				matchAfterLimit--
 			}
 			matches := matcher.FindAllStringIndex(line, -1)
 			selected := (len(matches) > 0) != opts.invert
@@ -660,34 +670,25 @@ func grepSearchContent(matcher grepMatcher, data []byte, name string, showName b
 			outputLines = append(outputLines, prefix+lines[i])
 		}
 
-		if !printedLines[lineNumber] {
-			printedLines[lineNumber] = true
-			lastPrintedLine = lineNumber
-
-			if opts.onlyMatching {
-				matches := matcher.FindAllStringIndex(lines[lineNumber], -1)
-				for _, match := range matches {
-					prefix := grepLinePrefix(name, showName, lineNumber+1, opts.lineNumber, true)
-					outputLines = append(outputLines, prefix+lines[lineNumber][match[0]:match[1]])
-				}
-			} else {
-				prefix := grepLinePrefix(name, showName, lineNumber+1, opts.lineNumber, true)
-				outputLines = append(outputLines, prefix+lines[lineNumber])
-			}
-		}
-
-		maxAfter := lineNumber + opts.afterContext
-		if maxAfter >= len(lines) {
-			maxAfter = len(lines) - 1
-		}
-		for i := lineNumber + 1; i <= maxAfter; i++ {
+		maxAfter := lineNumber + min(opts.afterContext, len(lines)-1-lineNumber)
+		for i := lineNumber; i <= maxAfter; i++ {
 			if printedLines[i] {
 				continue
 			}
 			printedLines[i] = true
 			lastPrintedLine = i
-			prefix := grepLinePrefix(name, showName, i+1, opts.lineNumber, false)
-			outputLines = append(outputLines, prefix+lines[i])
+			matching := i == lineNumber
+			if !matching && matchAfterLimit > 0 {
+				matching = (len(matcher.FindAllStringIndex(lines[i], 1)) > 0) != opts.invert
+			}
+			prefix := grepLinePrefix(name, showName, i+1, opts.lineNumber, matching)
+			if matching && opts.onlyMatching {
+				for _, match := range matcher.FindAllStringIndex(lines[i], -1) {
+					outputLines = append(outputLines, prefix+lines[i][match[0]:match[1]])
+				}
+			} else {
+				outputLines = append(outputLines, prefix+lines[i])
+			}
 		}
 	}
 
