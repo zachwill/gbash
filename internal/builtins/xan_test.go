@@ -287,6 +287,12 @@ func TestXanColumnOperations(t *testing.T) {
 			wantOut: "name,email\nalice,alice@example.com\nbob,bob@example.com\ncharlie,charlie@example.com\ndiana,diana@example.com\n",
 		},
 		{
+			name:    "select columns from TSV and emit CSV",
+			files:   map[string]string{"/roles.tsv": "id\ttitle\n1\tScout\n2\t\"Editor, Senior\"\n"},
+			script:  "xan select title,id /roles.tsv",
+			wantOut: "title,id\nScout,1\n\"Editor, Senior\",2\n",
+		},
+		{
 			name:    "select by index",
 			files:   files,
 			script:  "xan select 0,2 /users.csv",
@@ -1250,6 +1256,13 @@ func TestXanFrequencyReshapeMultifileAndData(t *testing.T) {
 				files:    map[string]string{"/data.csv": "a,b,c\n1,2,3\n4,5\n6\n"},
 				script:   "xan fixlengths /data.csv",
 				wantOut:  "a,b,c\n1,2,3\n4,5,\n6,,\n",
+				wantCode: 0,
+			},
+			{
+				name:     "fixlengths reads .tab files",
+				files:    map[string]string{"/data.tab": "a\tb\n1\n2\t3\n"},
+				script:   "xan fixlengths /data.tab",
+				wantOut:  "a,b\n1,\n2,3\n",
 				wantCode: 0,
 			},
 			{

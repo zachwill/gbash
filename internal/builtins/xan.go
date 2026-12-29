@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -423,7 +422,7 @@ var xanReservedSubcommands = map[string]struct{}{
 const xanTopLevelHelp = `Usage: xan <COMMAND> [OPTIONS] [FILE]
 
 xan is a collection of commands for working with CSV data.
-It provides a simple, ergonomic interface for common data operations.
+Input files ending in .tsv or .tab use tabs. Standard input uses commas.
 
 COMMANDS:
   Core:
@@ -558,14 +557,6 @@ func xanWriteHelp(w io.Writer, subcommand string) error {
 	return nil
 }
 
-func xanReadTable(ctx context.Context, inv *Invocation, name string) (*xanTable, error) {
-	data, err := xanReadText(ctx, inv, name, "xan")
-	if err != nil {
-		return nil, err
-	}
-	return xanParseTable(data, inv)
-}
-
 func xanReadText(ctx context.Context, inv *Invocation, name, prefix string) ([]byte, error) {
 	if name == "" || name == "-" {
 		data, err := readAllStdin(ctx, inv)
@@ -582,12 +573,27 @@ func xanReadText(ctx context.Context, inv *Invocation, name, prefix string) ([]b
 	return data, nil
 }
 
-func xanParseTable(data []byte, inv *Invocation) (*xanTable, error) {
+func xanReadRecords(ctx context.Context, inv *Invocation, name, prefix string) ([][]string, error) {
+	data, err := xanReadText(ctx, inv, name, prefix)
+	if err != nil {
+		return nil, err
+	}
 	reader := csv.NewReader(bytes.NewReader(data))
 	reader.FieldsPerRecord = -1
+	if ext := path.Ext(name); ext == ".tsv" || ext == ".tab" {
+		reader.Comma = '\t'
+	}
 	records, err := reader.ReadAll()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, exitf(inv, 1, "xan: failed to parse CSV: %v", err)
+	if err != nil {
+		return nil, exitf(inv, 1, "%s: failed to parse CSV: %v", prefix, err)
+	}
+	return records, nil
+}
+
+func xanReadTable(ctx context.Context, inv *Invocation, name string) (*xanTable, error) {
+	records, err := xanReadRecords(ctx, inv, name, "xan")
+	if err != nil {
+		return nil, err
 	}
 	if len(records) == 0 {
 		return &xanTable{}, nil
@@ -605,16 +611,9 @@ func xanParseTable(data []byte, inv *Invocation) (*xanTable, error) {
 }
 
 func xanReadRawCSVRecords(ctx context.Context, inv *Invocation, name, prefix string) ([][]string, error) {
-	data, err := xanReadText(ctx, inv, name, prefix)
+	records, err := xanReadRecords(ctx, inv, name, prefix)
 	if err != nil {
 		return nil, err
-	}
-
-	reader := csv.NewReader(bytes.NewReader(data))
-	reader.FieldsPerRecord = -1
-	records, err := reader.ReadAll()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, exitf(inv, 1, "%s: failed to parse CSV: %v", prefix, err)
 	}
 
 	filtered := make([][]string, 0, len(records))
